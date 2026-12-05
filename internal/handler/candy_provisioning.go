@@ -69,6 +69,8 @@ func (h *CandyProvisioningHandler) provision(c *gin.Context) {
 	}
 	result, err := h.provisioner.Provision(c.Request.Context(), c.GetString("provisioning_application_id"), id)
 	switch {
+	case errors.Is(err, types.ErrIntegrationModelsRequired):
+		c.JSON(http.StatusConflict, gin.H{"code": "integration_models_required"})
 	case errors.Is(err, types.ErrCandyProvisionPending):
 		c.Header("Retry-After", "2")
 		c.Status(http.StatusAccepted)

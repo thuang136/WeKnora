@@ -18,15 +18,23 @@ func TestCandyProvisioningAckReplay(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(t.TempDir()+"/provisioning.db"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&types.CandyProvisioning{}, &types.Tenant{},
-		&types.StorageBackend{}, &types.KnowledgeBase{}, &types.TenantAPIKey{}))
+		&types.StorageBackend{}, &types.KnowledgeBase{}, &types.TenantAPIKey{}, &types.Model{}, &types.CustomAgent{}))
 	pool, err := db.DB()
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, pool.Close()) })
-	svc := NewCandyProvisioningService(db, nil, nil)
+	svc := NewCandyProvisioningService(db, nil)
 	ctx := context.Background()
 	const integration = "test"
 	const child = "951028aa-f02a-4691-995d-ed461b5b9590"
+	_, err = svc.Provision(ctx, integration, child)
+	require.ErrorIs(t, err, types.ErrIntegrationModelsRequired)
+	for _, modelType := range []types.ModelType{types.ModelTypeEmbedding, types.ModelTypeKnowledgeQA} {
+		require.NoError(t, db.Create(&types.Model{
+			ID: string(modelType), Type: modelType, Name: string(modelType), TenantID: types.DefaultBuiltinModelTenantID,
+			IsBuiltin: true, IsDefault: true, Status: types.ModelStatusActive,
+		}).Error)
+	}
 	var wg sync.WaitGroup
 	var results [2]types.CandyProvisioningResult
 	var provisionErrors [2]error
@@ -48,6 +56,21 @@ func TestCandyProvisioningAckReplay(t *testing.T) {
 	require.EqualValues(t, 1, tenants)
 	require.EqualValues(t, 1, bases)
 	require.EqualValues(t, 1, keys)
+	var kb types.KnowledgeBase
+	require.NoError(t, db.First(&kb, "id = ?", first.KnowledgeBaseID).Error)
+	require.Equal(t, "Embedding", kb.EmbeddingModelID)
+	require.NotNil(t, kb.QuestionGenerationConfig)
+	require.True(t, kb.QuestionGenerationConfig.Enabled)
+	require.Equal(t, 3, kb.QuestionGenerationConfig.QuestionCount)
+	require.Equal(t, "面向学生复习学习内容", kb.QuestionGenerationConfig.CustomInstructions)
+	require.Empty(t, kb.QuestionGenerationConfig.ModelID)
+	require.Equal(t, "KnowledgeQA", kb.SummaryModelID)
+	require.NotNil(t, kb.AutoTagConfig)
+	require.True(t, kb.AutoTagConfig.Enabled)
+	var agent types.CustomAgent
+	require.NoError(t, db.First(&agent, "tenant_id = ?", kb.TenantID).Error)
+	require.Equal(t, []string{kb.ID}, agent.Config.KnowledgeBases)
+	require.Equal(t, "KnowledgeQA", agent.Config.ModelID)
 	credentialID, err := strconv.ParseUint(first.CredentialID, 10, 64)
 	require.NoError(t, err)
 	require.ErrorIs(t, svc.Acknowledge(ctx, "other", child, credentialID), types.ErrCandyCredentialMismatch)

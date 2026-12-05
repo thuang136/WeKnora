@@ -24,3 +24,5 @@ type CandyProvisioningResult struct {
 	CredentialID    string  `json:"credential_id"`
 	APIKey          *string `json:"api_key"`
 }
+
+var ErrIntegrationModelsRequired = errors.New("shared embedding and conversation models are required")

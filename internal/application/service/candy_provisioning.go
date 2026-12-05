@@ -9,17 +9,19 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/Tencent/WeKnora/internal/utils"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type CandyProvisioningService struct {
+	db       *gorm.DB
 	repo     *repository.CandyProvisioningRepository
 	settings interfaces.SystemSettingService
-	storage  interfaces.StorageBackendResolver
 }
 
-func NewCandyProvisioningService(db *gorm.DB, settings interfaces.SystemSettingService, storage interfaces.StorageBackendResolver) *CandyProvisioningService {
-	return &CandyProvisioningService{repo: repository.NewCandyProvisioningRepository(db), settings: settings, storage: storage}
+func NewCandyProvisioningService(db *gorm.DB, settings interfaces.SystemSettingService) *CandyProvisioningService {
+	return &CandyProvisioningService{db: db, repo: repository.NewCandyProvisioningRepository(db), settings: settings}
 }
 
 func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID, childSpaceID string) (types.CandyProvisioningResult, error) {
@@ -28,12 +30,17 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 	if key == nil {
 		return result, errors.New("Candy provisioning requires SYSTEM_AES_KEY")
 	}
-	err := s.repo.Change(ctx, integrationID, childSpaceID, func(tx *gorm.DB, row *types.CandyProvisioning) error {
+	models, err := s.sharedModels(ctx)
+	if err != nil {
+		return result, err
+	}
+	quota := ResolveDefaultTenantStorageQuota(ctx, s.settings)
+	err = s.repo.Change(ctx, integrationID, childSpaceID, func(tx *gorm.DB, row *types.CandyProvisioning) error {
 		if row.TenantID != 0 {
 			return nil
 		}
-		svc := NewTenantService(repository.NewTenantRepository(tx), repository.NewStorageBackendRepository(tx), s.settings)
-		tenant, err := svc.CreateTenant(ctx, &types.Tenant{Name: "Candy " + childSpaceID})
+		svc := NewTenantService(repository.NewTenantRepository(tx), repository.NewStorageBackendRepository(tx), nil)
+		tenant, err := svc.CreateTenant(ctx, &types.Tenant{Name: "Candy " + childSpaceID, StorageQuota: quota})
 		if err != nil {
 			return err
 		}
@@ -44,9 +51,6 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 		return result, err
 	}
 	err = s.repo.Change(ctx, integrationID, childSpaceID, func(tx *gorm.DB, row *types.CandyProvisioning) error {
-		if row.KnowledgeBaseID != "" {
-			return nil
-		}
 		tenantRepo := repository.NewTenantRepository(tx)
 		tenant, err := tenantRepo.GetTenantByID(ctx, row.TenantID)
 		if err != nil {
@@ -54,13 +58,45 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 		}
 		kbCtx := context.WithValue(ctx, types.TenantIDContextKey, tenant.ID)
 		kbCtx = context.WithValue(kbCtx, types.TenantInfoContextKey, tenant)
-		svc := knowledgeBaseService{repo: repository.NewKnowledgeBaseRepository(tx), storageResolver: s.storage}
-		kb, err := svc.CreateKnowledgeBase(kbCtx, &types.KnowledgeBase{Name: "Candy 资料"})
-		if err != nil {
-			return err
+		svc := knowledgeBaseService{repo: repository.NewKnowledgeBaseRepository(tx), storageResolver: NewStorageBackendService(repository.NewStorageBackendRepository(tx), tx)}
+		kb := &types.KnowledgeBase{
+			Name: "Candy 资料", EmbeddingModelID: models[types.ModelTypeEmbedding],
+			SummaryModelID: models[types.ModelTypeKnowledgeQA],
+			// An empty override inherits the configured default language model.
+			QuestionGenerationConfig: &types.QuestionGenerationConfig{
+				Enabled: true, QuestionCount: 3, CustomInstructions: "面向学生复习学习内容",
+			},
+			AutoTagConfig: &types.AutoTagConfig{Enabled: true},
+			VLMConfig:     types.VLMConfig{Enabled: models[types.ModelTypeVLLM] != "", ModelID: models[types.ModelTypeVLLM]},
+			ASRConfig:     types.ASRConfig{Enabled: models[types.ModelTypeASR] != "", ModelID: models[types.ModelTypeASR]},
 		}
-		row.KnowledgeBaseID = kb.ID
-		return nil
+		if row.KnowledgeBaseID == "" {
+			created, err := svc.CreateKnowledgeBase(kbCtx, kb)
+			if err != nil {
+				return err
+			}
+			row.KnowledgeBaseID = created.ID
+		} else {
+			// Repair older bindings with no embedding model. Leave configured
+			// models intact so an existing vector index is not invalidated.
+			if err := tx.Model(&types.KnowledgeBase{}).
+				Where("id = ? AND tenant_id = ? AND (embedding_model_id IS NULL OR embedding_model_id = '')", row.KnowledgeBaseID, row.TenantID).
+				Update("embedding_model_id", kb.EmbeddingModelID).Error; err != nil {
+				return err
+			}
+		}
+		agent := types.CustomAgent{
+			ID:       uuid.NewSHA1(uuid.NameSpaceOID, []byte("integration-agent:"+row.KnowledgeBaseID)).String(),
+			TenantID: row.TenantID, Name: "资料问答",
+			Config: types.CustomAgentConfig{
+				AgentMode: types.AgentModeQuickAnswer, AccessLevel: types.AssistantAccessReadOnly,
+				KBSelectionMode: "selected", KnowledgeBases: []string{row.KnowledgeBaseID},
+				ModelID: models[types.ModelTypeKnowledgeQA], RerankModelID: models[types.ModelTypeRerank],
+				VLMModelID: models[types.ModelTypeVLLM], ImageUploadEnabled: models[types.ModelTypeVLLM] != "",
+				ASRModelID: models[types.ModelTypeASR], AudioUploadEnabled: models[types.ModelTypeASR] != "",
+			},
+		}
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&agent).Error
 	})
 	if err != nil {
 		return result, err
@@ -114,4 +150,23 @@ func (s *CandyProvisioningService) Acknowledge(ctx context.Context, integrationI
 		row.Acknowledged = true
 		return nil
 	})
+}
+
+func (s *CandyProvisioningService) sharedModels(ctx context.Context) (map[types.ModelType]string, error) {
+	var configured []types.Model
+	if err := s.db.WithContext(ctx).Select("id", "type").
+		Where("is_builtin = ? AND status = ?", true, types.ModelStatusActive).
+		Order("is_default DESC, id ASC").Find(&configured).Error; err != nil {
+		return nil, err
+	}
+	result := make(map[types.ModelType]string)
+	for _, model := range configured {
+		if _, exists := result[model.Type]; !exists {
+			result[model.Type] = model.ID
+		}
+	}
+	if result[types.ModelTypeEmbedding] == "" || result[types.ModelTypeKnowledgeQA] == "" {
+		return nil, types.ErrIntegrationModelsRequired
+	}
+	return result, nil
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import SettingDrawer from '@/components/settings/SettingDrawer.vue'
 import { del, get, post } from '@/utils/request'
 
 type App = { id: string; name: string; environment: 'test' | 'production' }
@@ -11,8 +12,11 @@ const credentials = ref<Credential[]>([])
 const name = ref('')
 const environment = ref('test')
 const token = ref('')
+const copied = ref(false)
 const error = ref('')
 const busy = ref(false)
+const creating = ref(false)
+const viewing = ref(false)
 
 async function action(work: () => Promise<void>) {
   if (busy.value) return
@@ -32,7 +36,9 @@ onMounted(() => action(async () => {
   await loadCredentials()
 }))
 
-function changeApp() {
+function changeApp(id: string) {
+  selected.value = id
+  viewing.value = true
   token.value = ''
   credentials.value = []
   return action(loadCredentials)
@@ -46,10 +52,21 @@ function createApp() {
     credentials.value = []
     token.value = ''
     name.value = ''
+    creating.value = false
   })
 }
 
+async function copyToken() {
+  try {
+    await navigator.clipboard.writeText(token.value)
+    copied.value = true
+  } catch {
+    error.value = '复制失败，请手动选中并复制令牌。'
+  }
+}
+
 function issue() {
+  copied.value = false
   return action(async () => {
     token.value = (await post<{data: {token: string}}>(root + '/' + selected.value + '/credentials')).data.token
     await loadCredentials()
@@ -57,7 +74,6 @@ function issue() {
 }
 
 function revoke(id: string) {
-  if (!window.confirm('吊销后，使用此凭证的服务无法开通空间。确认吊销？')) return
   return action(async () => {
     await del(root + '/' + selected.value + '/credentials/' + id)
     token.value = ''
@@ -66,37 +82,72 @@ function revoke(id: string) {
 }
 </script>
 
+
 <template>
   <section class="integration-apps">
-    <h2>接入应用</h2>
-    <form @submit.prevent="createApp">
-      <label>应用名称 <input v-model="name" required maxlength="128" placeholder="例如 Candy"></label>
-      <label>环境 <select v-model="environment"><option value="test">测试</option><option value="production">正式</option></select></label>
-      <button :disabled="busy || !name.trim()">添加应用</button>
-    </form>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <div v-if="apps.length">
-      <label>当前应用
-        <select v-model="selected" :disabled="busy" @change="changeApp">
-          <option v-for="app in apps" :key="app.id" :value="app.id">{{ app.name }} · {{ app.environment === 'test' ? '测试' : '正式' }}</option>
-        </select>
-      </label>
-      <button type="button" :disabled="busy" @click="issue">签发应用凭证</button>
-      <div v-if="token" class="one-time"><label>令牌仅在此处显示一次<input :value="token" readonly @focus="($event.target as HTMLInputElement).select()"></label><button type="button" @click="token = ''">关闭</button></div>
-      <ul>
-        <li v-for="key in credentials" :key="key.id">
-          <code>{{ key.id }}</code> · {{ key.revoked_at ? '已吊销' : '有效' }}
-          <button v-if="!key.revoked_at" :disabled="busy" type="button" @click="revoke(key.id)">吊销</button>
-        </li>
-      </ul>
+    <header class="header">
+      <div><h2>接入应用</h2><p>为 Candy 等应用签发独立的空间开通凭证。</p></div>
+      <t-button size="small" variant="outline" @click="creating = true"><template #icon><t-icon name="add" /></template>添加应用</t-button>
+    </header>
+    <t-alert v-if="error && !creating && !viewing" theme="error" :message="error" />
+    <div v-if="!apps.length" class="empty"><t-loading v-if="busy" size="small" /><span v-else>暂无接入应用</span></div>
+    <div v-else class="table-wrap">
+      <table>
+        <thead><tr><th>应用名称</th><th>环境</th><th>应用 ID</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="app in apps" :key="app.id">
+          <td><strong>{{ app.name }}</strong></td>
+          <td><t-tag size="small" variant="light" :theme="app.environment === 'test' ? 'warning' : 'success'">{{ app.environment === 'test' ? '测试' : '正式' }}</t-tag></td>
+          <td><code>{{ app.id }}</code></td>
+          <td><t-button size="small" variant="text" theme="primary" :disabled="busy" @click="changeApp(app.id)">管理凭证</t-button></td>
+        </tr></tbody>
+      </table>
     </div>
+    <SettingDrawer :visible="creating" title="添加应用" confirm-text="创建应用" :confirm-loading="busy" :close-on-overlay-click="false" @update:visible="creating = $event" @confirm="name.trim() && createApp()">
+      <div class="fields">
+        <t-alert v-if="error" theme="error" :message="error" />
+        <label>应用名称<t-input v-model="name" maxlength="128" placeholder="例如 Candy" /></label>
+        <label>环境<t-select v-model="environment" :options="[{label:'测试',value:'test'},{label:'正式',value:'production'}]" /></label>
+      </div>
+    </SettingDrawer>
+    <t-dialog :visible="viewing" :header="(apps.find(app => app.id === selected)?.name || '') + ' · 应用凭证'" :footer="false" :close-on-overlay-click="false" @update:visible="viewing = $event; if (!$event) token = ''">
+      <div class="fields">
+        <t-alert v-if="error" theme="error" :message="error" />
+        <t-button size="small" variant="outline" :loading="busy" @click="issue">签发应用凭证</t-button>
+        <div v-if="token" class="secret">
+          <t-alert theme="warning" message="令牌仅显示一次，请先复制保存。" />
+          <t-input :model-value="token" readonly />
+          <div><t-button size="small" variant="outline" @click="copyToken">{{ copied ? '已复制' : '复制令牌' }}</t-button> <t-button size="small" variant="text" @click="token = ''">隐藏令牌</t-button></div>
+        </div>
+        <p v-if="!credentials.length && !busy">暂无已签发凭证</p>
+        <ul v-else class="credentials">
+          <li v-for="credential in credentials" :key="credential.id">
+            <code>{{ credential.id }}</code><t-tag size="small" variant="light" :theme="credential.revoked_at ? 'default' : 'success'">{{ credential.revoked_at ? '已吊销' : '有效' }}</t-tag>
+            <t-popconfirm v-if="!credential.revoked_at" content="吊销后，使用此凭证的服务将无法开通空间。" :confirm-btn="{content:'吊销',theme:'danger'}" @confirm="revoke(credential.id)">
+              <t-button size="small" theme="danger" variant="text" :disabled="busy">吊销</t-button>
+            </t-popconfirm>
+          </li>
+        </ul>
+      </div>
+    </t-dialog>
   </section>
 </template>
 
 <style scoped>
-.integration-apps{margin-top:28px;padding:20px;border:1px solid var(--td-component-border,#dce3df);border-radius:12px}
-form,li,.one-time{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:12px 0}
-input,select,button{margin:4px;padding:7px 10px;border:1px solid var(--td-component-border,#cbd8d0);border-radius:6px;font:inherit}
-button{cursor:pointer;color:#245a47;background:#edf5ef}
-.one-time input{display:block;width:min(580px,70vw);font-family:monospace}
+.integration-apps{margin-bottom:32px}
+.header{display:flex;justify-content:space-between;align-items:start;gap:16px;margin-bottom:16px}
+h2{margin:0;font-size:20px;font-weight:600}
+p{margin:8px 0;color:var(--td-text-color-secondary)}
+.empty,.table-wrap{border:1px solid var(--td-component-border);border-radius:8px}
+.empty{display:flex;justify-content:center;padding:22px;color:var(--td-text-color-secondary)}
+.table-wrap{overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
+th,td{padding:10px 14px;border-bottom:1px solid var(--td-component-border)}
+th{background:var(--td-bg-color-secondarycontainer);font-weight:500}
+tbody tr:last-child td{border-bottom:0}
+code{color:var(--td-text-color-secondary);font-size:12px}
+.fields,.secret{display:grid;gap:12px;justify-items:start}
+.fields label,.secret,.secret :deep(.t-input__wrap){width:100%}
+.fields label{display:grid;gap:8px}
+.credentials{list-style:none;padding:0;width:100%}
+.credentials li{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--td-component-border)}
 </style>

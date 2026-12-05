@@ -175,8 +175,8 @@
         </div>
 
         <div v-if="currentSection === 'platform-api-keys'" class="section">
-          <PlatformAPIKeys />
           <IntegrationApps />
+          <PlatformAPIKeys />
         </div>
 
         <div v-if="currentSection === 'system-audit-log'" class="section">
