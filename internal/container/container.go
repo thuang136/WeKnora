@@ -686,6 +686,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// HTTP handlers layer
 	logger.Debugf(ctx, "[Container] Registering HTTP handlers...")
 	must(container.Provide(handler.NewTenantHandler))
+	must(container.Provide(service.NewCandyProvisioningService))
+	must(container.Provide(func(db *gorm.DB, provisioner *service.CandyProvisioningService) *handler.IntegrationAppsHandler {
+		return handler.NewIntegrationAppsHandler(db, provisioner)
+	}))
+	must(container.Provide(func(provisioner *service.CandyProvisioningService) *handler.CandyProvisioningHandler {
+		return handler.NewCandyProvisioningHandler(provisioner, os.Getenv("CANDY_INTEGRATION_ID"), os.Getenv("CANDY_PROVISIONING_TOKEN"))
+	}))
 	must(container.Provide(handler.NewTenantMemberHandler))
 	must(container.Provide(handler.NewTenantInvitationHandler))
 	must(container.Provide(handler.NewAuditLogHandler))
