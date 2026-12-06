@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -175,6 +176,11 @@ func (s *KnowledgeAutoTagService) Handle(ctx context.Context, task *asynq.Task) 
 		s.tracker().FailSpan(ctx, span, "AUTO_TAG_LIST_TAGS_FAILED", err.Error(), err)
 		return fmt.Errorf("list auto tag candidates: %w", err)
 	}
+	if config.SchoolSubjectsOnly {
+		tags = slices.DeleteFunc(tags, func(tag *types.KnowledgeTag) bool {
+			return !slices.Contains(types.SchoolSubjectNames(), tag.Name)
+		})
+	}
 	if len(tags) == 0 {
 		return skip("no_candidate_tags", nil)
 	}
@@ -199,7 +205,13 @@ func (s *KnowledgeAutoTagService) Handle(ctx context.Context, task *asynq.Task) 
 		return fmt.Errorf("get existing knowledge tags: %w", err)
 	}
 	existingTags := existing[payload.KnowledgeID]
-	if len(existingTags) > 0 && config.ShouldSkipIfTagged() {
+	skipTagged := len(existingTags) > 0 && config.ShouldSkipIfTagged()
+	if config.SchoolSubjectsOnly {
+		skipTagged = slices.ContainsFunc(existingTags, func(tag *types.KnowledgeTag) bool {
+			return slices.Contains(types.SchoolSubjectNames(), tag.Name)
+		})
+	}
+	if skipTagged {
 		return skip("knowledge_already_tagged", types.JSONMap{
 			"existing_tag_count": len(existingTags),
 		})
@@ -240,13 +252,17 @@ func (s *KnowledgeAutoTagService) Handle(ctx context.Context, task *asynq.Task) 
 		s.tracker().FailSpan(ctx, span, "AUTO_TAG_MODEL_LOAD_FAILED", err.Error(), err)
 		return fmt.Errorf("get auto tag model: %w", err)
 	}
-	response, err := classifyExistingTags(ctx, chatModel, tags, content, config.MaxTags)
+	maxTags := config.MaxTags
+	if config.SchoolSubjectsOnly {
+		maxTags = 1
+	}
+	response, err := classifyExistingTags(ctx, chatModel, tags, content, maxTags)
 	if err != nil {
 		s.tracker().FailSpan(ctx, span, "AUTO_TAG_MODEL_CALL_FAILED", err.Error(), err)
 		return err
 	}
 
-	validIDs := validateAutoTagMatches(tags, response.Matches, config.MaxTags)
+	validIDs := validateAutoTagMatches(tags, response.Matches, maxTags)
 	if len(validIDs) == 0 {
 		return skip("no_matching_tags", types.JSONMap{
 			"candidate_tag_count":   len(tags),

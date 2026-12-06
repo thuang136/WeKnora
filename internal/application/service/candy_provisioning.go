@@ -71,7 +71,7 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 			QuestionGenerationConfig: &types.QuestionGenerationConfig{
 				Enabled: true, QuestionCount: 3, CustomInstructions: "面向学生复习学习内容",
 			},
-			AutoTagConfig: &types.AutoTagConfig{Enabled: true},
+			AutoTagConfig: &types.AutoTagConfig{Enabled: true, MaxTags: 1, SchoolSubjectsOnly: true},
 			VLMConfig:     types.VLMConfig{Enabled: models[types.ModelTypeVLLM] != "", ModelID: models[types.ModelTypeVLLM]},
 			ASRConfig:     types.ASRConfig{Enabled: models[types.ModelTypeASR] != "", ModelID: models[types.ModelTypeASR]},
 		}
@@ -87,6 +87,20 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 			if err := tx.Model(&types.KnowledgeBase{}).
 				Where("id = ? AND tenant_id = ? AND (embedding_model_id IS NULL OR embedding_model_id = '')", row.KnowledgeBaseID, row.TenantID).
 				Update("embedding_model_id", kb.EmbeddingModelID).Error; err != nil {
+				return err
+			}
+		}
+		for i, name := range types.SchoolSubjectNames() {
+			var count int64
+			if err := tx.Model(&types.KnowledgeTag{}).Where("tenant_id = ? AND knowledge_base_id = ? AND name = ?", row.TenantID, row.KnowledgeBaseID, name).Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 0 {
+				continue
+			}
+			tag := types.KnowledgeTag{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(row.KnowledgeBaseID+":"+name)).String(),
+				TenantID: row.TenantID, KnowledgeBaseID: row.KnowledgeBaseID, Name: name, SortOrder: i}
+			if err := tx.Create(&tag).Error; err != nil {
 				return err
 			}
 		}
@@ -119,7 +133,7 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 			credential := types.TenantAPIKey{
 				TenantID: &row.TenantID, ScopeType: types.APIKeyScopeTenant, Name: "Candy materials",
 				KeyHash: hashTenantAPIKey(token), KnowledgeBaseIDs: types.StringArray{row.KnowledgeBaseID},
-				Capabilities: types.StringArray{string(types.APIKeyCapabilityIngest), string(types.APIKeyCapabilityRetrieve)},
+				Capabilities: types.StringArray{string(types.APIKeyCapabilityIngest), string(types.APIKeyCapabilityRetrieve), string(types.APIKeyCapabilityChat)},
 			}
 			if err := repository.NewTenantAPIKeyRepository(tx).CreateAPIKey(ctx, &credential); err != nil {
 				return err

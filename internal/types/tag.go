@@ -9,6 +9,10 @@ import (
 // KnowledgeTag represents a tag (category) under a specific knowledge base.
 // Tags are scoped by knowledge base (and tenant) and are used to categorize
 // Knowledge (documents) and FAQ Chunks.
+func SchoolSubjectNames() []string {
+	return []string{"语文", "英语", "数学", "物理", "化学"}
+}
+
 type KnowledgeTag struct {
 	// Unique identifier of the tag (UUID)
 	ID string `json:"id"                gorm:"type:varchar(36);primaryKey" extensions:"x-agent=tag_id"`

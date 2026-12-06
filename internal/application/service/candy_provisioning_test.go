@@ -18,7 +18,7 @@ func TestCandyProvisioningAckReplay(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(t.TempDir()+"/provisioning.db"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&types.CandyProvisioning{}, &types.Tenant{},
-		&types.StorageBackend{}, &types.KnowledgeBase{}, &types.TenantAPIKey{}, &types.Model{}, &types.CustomAgent{}))
+		&types.StorageBackend{}, &types.KnowledgeBase{}, &types.TenantAPIKey{}, &types.Model{}, &types.CustomAgent{}, &types.KnowledgeTag{}))
 	pool, err := db.DB()
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(1)
@@ -67,6 +67,11 @@ func TestCandyProvisioningAckReplay(t *testing.T) {
 	require.Equal(t, "KnowledgeQA", kb.SummaryModelID)
 	require.NotNil(t, kb.AutoTagConfig)
 	require.True(t, kb.AutoTagConfig.Enabled)
+	require.True(t, kb.AutoTagConfig.SchoolSubjectsOnly)
+	require.Equal(t, 1, kb.AutoTagConfig.MaxTags)
+	var tags []types.KnowledgeTag
+	require.NoError(t, db.Where("knowledge_base_id = ?", kb.ID).Order("sort_order").Find(&tags).Error)
+	require.Len(t, tags, 5)
 	var tenant types.Tenant
 	require.NoError(t, db.First(&tenant, kb.TenantID).Error)
 	require.NotNil(t, tenant.DefaultSettings)

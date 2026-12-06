@@ -299,7 +299,13 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 
 	// Merge @mentioned items into knowledge_base_ids and knowledge_ids
 	kbIDs, knowledgeIDs := mergeKnowledgeTargets(request.KnowledgeBaseIDs, request.KnowledgeIDs, request.MentionedItems)
-	if err := types.AuthorizeTenantAPIKeyKnowledgeTargets(ctx, kbIDs, knowledgeIDs); err != nil {
+	// Standard knowledge QA verifies document targets against the scoped key
+	// in the retrieval service. Keep other entry points on the strict guard.
+	checkedKnowledgeIDs := knowledgeIDs
+	if logPrefix == "KnowledgeQA" && len(kbIDs) == 0 && len(request.TagIDs) == 0 && len(request.MentionedItems) == 0 && customAgent == nil {
+		checkedKnowledgeIDs = nil
+	}
+	if err := types.AuthorizeTenantAPIKeyKnowledgeTargets(ctx, kbIDs, checkedKnowledgeIDs); err != nil {
 		return nil, nil, err
 	}
 

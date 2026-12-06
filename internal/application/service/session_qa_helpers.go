@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -73,7 +74,7 @@ func (s *sessionService) resolveKnowledgeBases(
 		kbIDs = s.resolveKnowledgeBasesFromAgent(ctx, customAgent, req.Session.TenantID)
 	}
 
-	if err := types.AuthorizeTenantAPIKeyKnowledgeTargets(ctx, requestedKBIDs, req.KnowledgeIDs); err != nil {
+	if err := s.authorizeQARequestTargets(ctx, requestedKBIDs, req); err != nil {
 		return nil, nil, err
 	}
 	kbIDs, err = types.FilterKnowledgeBasesForTenantAPIKeyScope(ctx, requestedKBIDs, kbIDs)
@@ -81,6 +82,31 @@ func (s *sessionService) resolveKnowledgeBases(
 		return nil, nil, err
 	}
 	return kbIDs, knowledgeIDs, nil
+}
+
+func (s *sessionService) authorizeQARequestTargets(ctx context.Context, kbIDs []string, req *types.QARequest) error {
+	scope, restricted := types.TenantAPIKeyScopeFromContext(ctx)
+	if !restricted || !scope.IsKnowledgeBaseRestricted() || len(req.KnowledgeIDs) == 0 ||
+		len(kbIDs) != 0 || len(req.TagScopes) != 0 || req.CustomAgent != nil {
+		return types.AuthorizeTenantAPIKeyKnowledgeTargets(ctx, kbIDs, req.KnowledgeIDs)
+	}
+	tenantID := types.MustTenantIDFromContext(ctx)
+	docs, err := s.knowledgeService.GetKnowledgeBatch(ctx, tenantID, req.KnowledgeIDs)
+	if err != nil {
+		return err
+	}
+	allowed := make(map[string]bool, len(docs))
+	for _, doc := range docs {
+		if doc != nil && doc.TenantID == tenantID && scope.AllowsKnowledgeBase(doc.KnowledgeBaseID) {
+			allowed[doc.ID] = true
+		}
+	}
+	for _, id := range req.KnowledgeIDs {
+		if !allowed[id] {
+			return errors.NewForbiddenError("API key scope does not allow one or more requested documents")
+		}
+	}
+	return nil
 }
 
 // questionOriginAnchor returns the knowledge base a picked suggested question
