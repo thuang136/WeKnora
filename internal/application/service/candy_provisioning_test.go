@@ -29,7 +29,7 @@ func TestCandyProvisioningAckReplay(t *testing.T) {
 	const child = "951028aa-f02a-4691-995d-ed461b5b9590"
 	_, err = svc.Provision(ctx, integration, child)
 	require.ErrorIs(t, err, types.ErrIntegrationModelsRequired)
-	for _, modelType := range []types.ModelType{types.ModelTypeEmbedding, types.ModelTypeKnowledgeQA} {
+	for _, modelType := range []types.ModelType{types.ModelTypeEmbedding, types.ModelTypeKnowledgeQA, types.ModelTypeRerank} {
 		require.NoError(t, db.Create(&types.Model{
 			ID: string(modelType), Type: modelType, Name: string(modelType), TenantID: types.DefaultBuiltinModelTenantID,
 			IsBuiltin: true, IsDefault: true, Status: types.ModelStatusActive,
@@ -67,6 +67,11 @@ func TestCandyProvisioningAckReplay(t *testing.T) {
 	require.Equal(t, "KnowledgeQA", kb.SummaryModelID)
 	require.NotNil(t, kb.AutoTagConfig)
 	require.True(t, kb.AutoTagConfig.Enabled)
+	var tenant types.Tenant
+	require.NoError(t, db.First(&tenant, kb.TenantID).Error)
+	require.NotNil(t, tenant.DefaultSettings)
+	require.Equal(t, "KnowledgeQA", tenant.DefaultSettings.ChatModelID)
+	require.Equal(t, "Rerank", tenant.DefaultSettings.RerankModelID)
 	var agent types.CustomAgent
 	require.NoError(t, db.First(&agent, "tenant_id = ?", kb.TenantID).Error)
 	require.Equal(t, []string{kb.ID}, agent.Config.KnowledgeBases)

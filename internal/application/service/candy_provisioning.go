@@ -40,7 +40,12 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 			return nil
 		}
 		svc := NewTenantService(repository.NewTenantRepository(tx), repository.NewStorageBackendRepository(tx), nil)
-		tenant, err := svc.CreateTenant(ctx, &types.Tenant{Name: "Candy " + childSpaceID, StorageQuota: quota})
+		tenant, err := svc.CreateTenant(ctx, &types.Tenant{
+			Name: "Candy " + childSpaceID, StorageQuota: quota,
+			DefaultSettings: &types.DefaultSettings{
+				ChatModelID: models[types.ModelTypeKnowledgeQA], RerankModelID: models[types.ModelTypeRerank],
+			},
+		})
 		if err != nil {
 			return err
 		}
