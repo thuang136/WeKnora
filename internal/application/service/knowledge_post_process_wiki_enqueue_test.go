@@ -83,9 +83,10 @@ func (s *wikiEnqueueFailureChunkService) ListChunksByKnowledgeID(
 
 type wikiEnqueueFailureTaskQueue struct {
 	interfaces.TaskEnqueuer
-	taskTypes       []string
-	extractChunkIDs []string
-	wikiErr         error
+	taskTypes        []string
+	extractChunkIDs  []string
+	questionChunkIDs []string
+	wikiErr          error
 }
 
 func (q *wikiEnqueueFailureTaskQueue) Enqueue(
@@ -100,6 +101,12 @@ func (q *wikiEnqueueFailureTaskQueue) Enqueue(
 		var payload types.ExtractChunkPayload
 		if err := json.Unmarshal(task.Payload(), &payload); err == nil {
 			q.extractChunkIDs = append(q.extractChunkIDs, payload.ChunkID)
+		}
+	}
+	if task.Type() == types.TypeQuestionGeneration {
+		var payload types.QuestionGenerationPayload
+		if err := json.Unmarshal(task.Payload(), &payload); err == nil {
+			q.questionChunkIDs = append(q.questionChunkIDs, payload.ChunkIDs...)
 		}
 	}
 	return &asynq.TaskInfo{ID: "queued", Type: task.Type()}, nil

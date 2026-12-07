@@ -196,7 +196,7 @@ func (s *KnowledgePostProcessService) Handle(ctx context.Context, task *asynq.Ta
 		}
 	}
 
-	graphChunks := selectGraphChunks(textChunks)
+	graphChunks := selectTextAndOCRChunks(textChunks)
 
 	// 3. Compute the enrichment subtask count up front so we can flip to
 	//    "finalizing" with the right counter BEFORE spawning any subtasks.
@@ -221,23 +221,13 @@ func (s *KnowledgePostProcessService) Handle(ctx context.Context, task *asynq.Ta
 		kb.AutoTagConfig != nil && kb.AutoTagConfig.Enabled && len(textChunks) > 0
 	enqueuedAutoTag := false
 
-	// Question generation now fans out one subtask per plain text chunk
-	// (mirroring the graph-extract per-chunk pattern) so each chunk's LLM
-	// call retries / cancels / traces independently. We only target
-	// ChunkTypeText here — OCR / Caption chunks were never fed to question
-	// generation in the legacy whole-knowledge loop, so excluding them
-	// keeps behavior identical. Link-only text chunks (scanned PDF pages)
-	// are skipped: the LLM has nothing to ask about and tends to echo the
-	// few-shot example. Sorted by StartAt so the per-chunk context
-	// (prev / next) matches the legacy ordering.
+	// OCR chunks from scanned pages retain their original page locators.
+	// Use the OCR chunk itself as the question source and skip image-only
+	// placeholders and figure OCR that would duplicate the parent prose.
 	var questionChunks []*types.Chunk
 	if willSpawnQuestion {
-		for _, c := range textChunks {
-			if c.ChunkType == types.ChunkTypeText && chunkHasExtractableText(c.Content) {
-				questionChunks = append(questionChunks, c)
-			}
-		}
-		sort.Slice(questionChunks, func(i, j int) bool {
+		questionChunks = append(questionChunks, graphChunks...)
+		sort.SliceStable(questionChunks, func(i, j int) bool {
 			return questionChunks[i].StartAt < questionChunks[j].StartAt
 		})
 	}
@@ -695,13 +685,13 @@ func (s *KnowledgePostProcessService) enqueueQuestionGenerationTasks(
 	return enqueued
 }
 
-// selectGraphChunks picks the chunks that should be sent to graph extraction.
+// selectTextAndOCRChunks picks source text for document enrichment.
 // Captions are dropped (they describe the page visually and duplicate OCR).
 // Text chunks that are only image placeholders are skipped so the extractor
 // cannot echo the few-shot example. OCR is kept when the parent text chunk
 // has no extractable prose (scanned PDF pages); OCR of figures next to real
 // text is skipped to avoid doubling LLM cost on illustrated documents.
-func selectGraphChunks(chunks []*types.Chunk) []*types.Chunk {
+func selectTextAndOCRChunks(chunks []*types.Chunk) []*types.Chunk {
 	textByID := make(map[string]*types.Chunk, len(chunks))
 	for _, c := range chunks {
 		if c != nil && c.ChunkType == types.ChunkTypeText {
