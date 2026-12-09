@@ -71,7 +71,7 @@ func TestCandyProvisioningAckReplay(t *testing.T) {
 	require.Equal(t, 1, kb.AutoTagConfig.MaxTags)
 	var tags []types.KnowledgeTag
 	require.NoError(t, db.Where("knowledge_base_id = ?", kb.ID).Order("sort_order").Find(&tags).Error)
-	require.Len(t, tags, 5)
+	require.Len(t, tags, 3)
 	var tenant types.Tenant
 	require.NoError(t, db.First(&tenant, kb.TenantID).Error)
 	require.NotNil(t, tenant.DefaultSettings)

@@ -15,10 +15,12 @@ import (
 type candyProvisionerStub struct {
 	integration string
 	credential  uint64
+	subjects    []string
 }
 
-func (s *candyProvisionerStub) Provision(_ context.Context, integration, _ string) (types.CandyProvisioningResult, error) {
+func (s *candyProvisionerStub) Provision(_ context.Context, integration, _ string, subjects ...string) (types.CandyProvisioningResult, error) {
 	s.integration = integration
+	s.subjects = subjects
 	return types.CandyProvisioningResult{TenantID: "42", CredentialID: "7"}, nil
 }
 
@@ -50,6 +52,12 @@ func TestCandyProvisioningAuth(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.Code)
 	require.Equal(t, "no-store", res.Header().Get("Cache-Control"))
 	require.Equal(t, "synthetic-integration", stub.integration)
+	require.Empty(t, stub.subjects)
+	require.Equal(t, http.StatusOK, call("PUT", endpoint, "Bearer "+validToken, "", `{"subjects":["数学","生物","政治"]}`).Code)
+	require.Equal(t, []string{"数学", "生物", "政治"}, stub.subjects)
+	require.Equal(t, http.StatusBadRequest, call("PUT", endpoint, "Bearer "+validToken, "", `{"subjects":["数学","数学"]}`).Code)
+	require.Equal(t, http.StatusBadRequest, call("PUT", endpoint, "Bearer "+validToken, "", `{"subjects":["任意标签"]}`).Code)
+
 	require.Equal(t, http.StatusNoContent, call("POST", endpoint+"/ack", "Bearer "+validToken, "", `{"credential_id":"7"}`).Code)
 	require.EqualValues(t, 7, stub.credential)
 }

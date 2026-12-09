@@ -24,7 +24,7 @@ func NewCandyProvisioningService(db *gorm.DB, settings interfaces.SystemSettingS
 	return &CandyProvisioningService{db: db, repo: repository.NewCandyProvisioningRepository(db), settings: settings}
 }
 
-func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID, childSpaceID string) (types.CandyProvisioningResult, error) {
+func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID, childSpaceID string, subjects ...string) (types.CandyProvisioningResult, error) {
 	var result types.CandyProvisioningResult
 	key := utils.GetAESKey()
 	if key == nil {
@@ -71,7 +71,7 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 			QuestionGenerationConfig: &types.QuestionGenerationConfig{
 				Enabled: true, QuestionCount: 3, CustomInstructions: "面向学生复习学习内容",
 			},
-			AutoTagConfig: &types.AutoTagConfig{Enabled: true, MaxTags: 1, SchoolSubjectsOnly: true},
+			AutoTagConfig: &types.AutoTagConfig{Enabled: len(subjects) == 0, MaxTags: 1, SchoolSubjectsOnly: true},
 			VLMConfig:     types.VLMConfig{Enabled: models[types.ModelTypeVLLM] != "", ModelID: models[types.ModelTypeVLLM]},
 			ASRConfig:     types.ASRConfig{Enabled: models[types.ModelTypeASR] != "", ModelID: models[types.ModelTypeASR]},
 		}
@@ -90,7 +90,11 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 				return err
 			}
 		}
-		for i, name := range types.SchoolSubjectNames() {
+		tagNames := subjects
+		if len(tagNames) == 0 {
+			tagNames = types.CandySchoolSubjects()
+		}
+		for i, name := range tagNames {
 			var count int64
 			if err := tx.Model(&types.KnowledgeTag{}).Where("tenant_id = ? AND knowledge_base_id = ? AND name = ?", row.TenantID, row.KnowledgeBaseID, name).Count(&count).Error; err != nil {
 				return err

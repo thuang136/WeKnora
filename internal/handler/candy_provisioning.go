@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,7 +17,7 @@ import (
 )
 
 type CandyProvisioner interface {
-	Provision(ctx context.Context, integrationID, childSpaceID string) (types.CandyProvisioningResult, error)
+	Provision(ctx context.Context, integrationID, childSpaceID string, subjects ...string) (types.CandyProvisioningResult, error)
 	Acknowledge(ctx context.Context, integrationID, childSpaceID string, credentialID uint64) error
 }
 
@@ -67,7 +69,25 @@ func (h *CandyProvisioningHandler) provision(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := h.provisioner.Provision(c.Request.Context(), c.GetString("provisioning_application_id"), id)
+	var request struct {
+		Subjects []string `json:"subjects"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil && !errors.Is(err, io.EOF) {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	allowed := types.CandySelectableSubjects()
+	if request.Subjects != nil && (len(request.Subjects) == 0 || len(request.Subjects) > len(allowed)) {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	for i, subject := range request.Subjects {
+		if !slices.Contains(allowed, subject) || slices.Contains(request.Subjects[:i], subject) {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+	}
+	result, err := h.provisioner.Provision(c.Request.Context(), c.GetString("provisioning_application_id"), id, request.Subjects...)
 	switch {
 	case errors.Is(err, types.ErrIntegrationModelsRequired):
 		c.JSON(http.StatusConflict, gin.H{"code": "integration_models_required"})
