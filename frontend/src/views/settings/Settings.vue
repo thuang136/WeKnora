@@ -175,6 +175,7 @@
         </div>
 
         <div v-if="currentSection === 'platform-api-keys'" class="section">
+          <IntegrationApps />
           <PlatformAPIKeys />
         </div>
 
@@ -243,6 +244,7 @@ import WeKnoraCloudSettings from './WeKnoraCloudSettings.vue'
 import TenantMembers from './TenantMembers.vue'
 import SystemSettings from '@/views/system/SystemSettings.vue'
 import RuntimeQueues from '@/views/system/RuntimeQueues.vue'
+import IntegrationApps from './components/IntegrationApps.vue'
 import PlatformAPIKeys from '@/views/system/PlatformAPIKeys.vue'
 import SystemAuditLog from '@/views/system/SystemAuditLog.vue'
 import IntegrationSettingsSection from '@/views/integrations/IntegrationSettingsSection.vue'

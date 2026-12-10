@@ -3480,7 +3480,7 @@ func scannedOCRForWiki(chunks []*types.Chunk) []*types.Chunk {
 		enabled = append(enabled, c)
 	}
 	var ocr []*types.Chunk
-	for _, c := range selectGraphChunks(enabled) {
+	for _, c := range selectTextAndOCRChunks(enabled) {
 		if c != nil && c.ChunkType == types.ChunkTypeImageOCR {
 			ocr = append(ocr, c)
 		}

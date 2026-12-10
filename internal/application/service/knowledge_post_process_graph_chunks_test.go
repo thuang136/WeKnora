@@ -60,7 +60,7 @@ func TestSelectGraphChunks(t *testing.T) {
 		{ID: "ocr-orphan", ChunkType: types.ChunkTypeImageOCR, Content: "standalone OCR"},
 	}
 
-	got := selectGraphChunks(chunks)
+	got := selectTextAndOCRChunks(chunks)
 	gotIDs := make([]string, len(got))
 	for i, c := range got {
 		gotIDs[i] = c.ID
@@ -176,7 +176,7 @@ func TestWikiIngestKeepsScannedPageOCR(t *testing.T) {
 	}
 }
 
-func TestKnowledgePostProcessGraphEnqueueSelection(t *testing.T) {
+func TestKnowledgePostProcessGraphAndQuestionEnqueueSelection(t *testing.T) {
 	t.Setenv("NEO4J_ENABLE", "true")
 
 	const knowledgeID = "knowledge-graph-ocr"
@@ -207,9 +207,11 @@ func TestKnowledgePostProcessGraphEnqueueSelection(t *testing.T) {
 			ID:       kbID,
 			TenantID: 7,
 			IndexingStrategy: types.IndexingStrategy{
-				GraphEnabled: true,
+				GraphEnabled:  true,
+				VectorEnabled: true,
 			},
-			ExtractConfig: &types.ExtractConfig{Enabled: true},
+			ExtractConfig:            &types.ExtractConfig{Enabled: true},
+			QuestionGenerationConfig: &types.QuestionGenerationConfig{Enabled: true},
 		}},
 		chunkRepo: &wikiEnqueueFailureChunkRepo{chunks: []*types.Chunk{
 			bind("text-link", "", "![page_1.jpg](resource://abc)", types.ChunkTypeText),
@@ -232,10 +234,12 @@ func TestKnowledgePostProcessGraphEnqueueSelection(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"ocr-scanned", "text-prose"}, queue.extractChunkIDs)
+	assert.Equal(t, []string{"ocr-scanned", "text-prose"}, queue.questionChunkIDs)
 	assert.Equal(t, []string{
 		types.TypeSummaryGeneration,
+		types.TypeQuestionGeneration,
 		types.TypeChunkExtract,
 		types.TypeChunkExtract,
 	}, queue.taskTypes)
-	assert.Equal(t, 3, repo.expectedSubtasks, "summary plus two graph extract slots")
+	assert.Equal(t, 4, repo.expectedSubtasks, "summary, question batch, and two graph extract slots")
 }

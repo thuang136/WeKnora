@@ -200,6 +200,7 @@ const (
 // opt-in so upgrading an existing deployment does not add model calls or alter
 // document tags unexpectedly.
 type AutoTagConfig struct {
+	SchoolSubjectsOnly bool `yaml:"school_subjects_only,omitempty" json:"school_subjects_only,omitempty"`
 	// Enabled turns automatic tagging on. The model picks from tags that already exist.
 	Enabled bool `yaml:"enabled" json:"enabled" extensions:"x-agent=auto_tag_enabled"`
 	// ModelID overrides the summary model. Empty uses summary_model_id.

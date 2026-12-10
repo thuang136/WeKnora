@@ -2220,22 +2220,17 @@ func (s *knowledgeService) processQuestionGenerationForKnowledge(ctx context.Con
 		}
 	}
 
-	// Get text chunks for this knowledge
-	chunks, err := s.chunkService.ListChunksByKnowledgeID(ctx, payload.KnowledgeID)
+	// Older queued tasks without batch IDs must select the same OCR sources
+	// as the current document post-processing path.
+	chunks, err := s.chunkRepo.ListChunksByKnowledgeIDAndTypes(ctx, payload.TenantID, payload.KnowledgeID,
+		[]types.ChunkType{types.ChunkTypeText, types.ChunkTypeImageOCR})
 	if err != nil {
 		exitStatus = "list_chunks_failed"
 		logger.Errorf(ctx, "Failed to get chunks: %v", err)
 		return nil
 	}
 	totalChunks = len(chunks)
-
-	// Filter text chunks only
-	textChunks := make([]*types.Chunk, 0)
-	for _, chunk := range chunks {
-		if chunk.ChunkType == types.ChunkTypeText {
-			textChunks = append(textChunks, chunk)
-		}
-	}
+	textChunks := selectTextAndOCRChunks(chunks)
 	totalTextChunks = len(textChunks)
 
 	if len(textChunks) == 0 {

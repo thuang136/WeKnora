@@ -414,3 +414,21 @@ curl $BASE/api/v1/knowledge-bases/kb-1/activity -H "Authorization: Bearer $TOKEN
 ## 实现参考
 
 路由注册：`internal/router/routes_auth_tenant.go` 的 `RegisterTenantRoutes`。Handler：`internal/handler/tenant.go`、`internal/handler/tenant_member.go`、`internal/handler/tenant_invitation.go`、`internal/handler/tenant_invite_link.go`、`internal/handler/audit_log.go`。
+
+## Candy 孩子空间开通
+
+服务端集成。设置 `CANDY_INTEGRATION_ID` 和至少 32 字节的
+`CANDY_PROVISIONING_TOKEN` 启用接口，并配置 32 字节的 `SYSTEM_AES_KEY`
+来保护待交付的资料 Key。测试和正式部署使用各自的集成身份和凭证。
+
+- `PUT /api/v1/integrations/candy/child-spaces/{child_space_id}` 使用
+  `Authorization: Bearer <CANDY_PROVISIONING_TOKEN>`。路径参数为规范 UUID。
+  HTTP 200 返回字符串 `tenant_id`、`knowledge_base_id`、`credential_id`
+  和 `api_key`。同一集成和 UUID 重试复用已有资源。
+- `POST /api/v1/integrations/candy/child-spaces/{child_space_id}/ack` 使用
+  同一认证方式，JSON 请求为 `{"credential_id":"123"}`。成功或重复确认返回
+  204。编号不匹配返回 409。确认后清除待交付密文，后续 PUT 的 `api_key` 为 null。
+- 资料 Key 限定到新建知识库，使用 `X-API-Key` 调用资料接口。请在目标部署
+  验证资料解析所需的存储及模型配置。开通和回执请求由 Candy 服务端发起。
+
+系统管理员可在控制台「平台 API Key」页的「接入应用」区注册应用、签发令牌和吊销旧令牌。应用通用开通及回执路径为 `/api/v1/integrations/spaces/{external_space_id}` 和其下的 `/ack`。应用令牌与日常资料 Key 相互独立。
