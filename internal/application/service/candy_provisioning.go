@@ -71,7 +71,7 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 			QuestionGenerationConfig: &types.QuestionGenerationConfig{
 				Enabled: true, QuestionCount: 3, CustomInstructions: "面向学生复习学习内容",
 			},
-			AutoTagConfig: &types.AutoTagConfig{Enabled: len(subjects) == 0, MaxTags: 1, SchoolSubjectsOnly: true},
+			AutoTagConfig: &types.AutoTagConfig{Enabled: true, MaxTags: 1, SchoolSubjectsOnly: true},
 			VLMConfig:     types.VLMConfig{Enabled: models[types.ModelTypeVLLM] != "", ModelID: models[types.ModelTypeVLLM]},
 			ASRConfig:     types.ASRConfig{Enabled: models[types.ModelTypeASR] != "", ModelID: models[types.ModelTypeASR]},
 		}

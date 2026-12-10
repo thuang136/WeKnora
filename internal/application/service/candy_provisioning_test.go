@@ -97,4 +97,16 @@ func TestCandyProvisioningAckReplay(t *testing.T) {
 	require.Empty(t, stored.APIKey)
 	require.Equal(t, hashTenantAPIKey(*first.APIKey), stored.KeyHash)
 	require.Equal(t, types.StringArray{first.KnowledgeBaseID}, stored.KnowledgeBaseIDs)
+
+	selected, err := svc.Provision(ctx, integration, "4f1d830e-0b57-4ed2-a399-79c0bd8f2d97", "数学", "英语")
+	require.NoError(t, err)
+	var selectedKB types.KnowledgeBase
+	require.NoError(t, db.First(&selectedKB, "id = ?", selected.KnowledgeBaseID).Error)
+	require.True(t, selectedKB.AutoTagConfig.Enabled)
+	require.True(t, selectedKB.AutoTagConfig.SchoolSubjectsOnly)
+	require.Equal(t, 1, selectedKB.AutoTagConfig.MaxTags)
+	var selectedTags []string
+	require.NoError(t, db.Model(&types.KnowledgeTag{}).Where("knowledge_base_id = ?", selectedKB.ID).
+		Order("sort_order").Pluck("name", &selectedTags).Error)
+	require.Equal(t, []string{"数学", "英语"}, selectedTags)
 }
