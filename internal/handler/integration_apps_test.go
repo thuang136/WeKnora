@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
@@ -50,6 +51,20 @@ func TestIntegrationApplicationCredentialRotation(t *testing.T) {
 	require.Equal(t, app, stub.integration)
 	call("PUT", child, result(other, "token"), "", http.StatusOK)
 	require.Equal(t, secondApp, stub.integration)
+	require.NoError(t, db.AutoMigrate(&types.CandyProvisioning{}, &types.User{}, &types.TenantMember{}))
+	require.NoError(t, db.Create(&types.CandyProvisioning{IntegrationID: app, ChildSpaceID: "951028aa-f02a-4691-995d-ed461b5b9590", TenantID: 33, KnowledgeBaseID: "kb"}).Error)
+	path := child + "/members/650ad0d1-2124-4557-8436-013ae8be8249"
+	call("PUT", path, result(other, "token"), "", 404)
+	call("PUT", path, result(first, "token"), "", 204)
+	call("PUT", path, result(first, "token"), "", 204)
+	var members []types.TenantMember
+	require.NoError(t, db.Find(&members).Error)
+	require.Len(t, members, 1)
+	require.Equal(t, types.TenantRoleContributor, members[0].Role)
+	require.Equal(t, uint64(33), members[0].TenantID)
+	call("DELETE", path, result(first, "token"), "", 204)
+	require.NoError(t, db.Find(&members).Error)
+	require.Empty(t, members)
 	newKey := call("POST", firstPath, "", "", http.StatusCreated)
 	call("DELETE", firstPath+"/"+result(first, "id"), "", "", http.StatusNoContent)
 	call("PUT", child, result(first, "token"), "", http.StatusUnauthorized)
