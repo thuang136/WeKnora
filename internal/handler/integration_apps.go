@@ -45,6 +45,7 @@ func (h *IntegrationAppsHandler) RegisterProvisioning(routes *gin.RouterGroup) {
 	provisioning := &CandyProvisioningHandler{provisioner: h.provisioner}
 	group.PUT("/:child_space_id", provisioning.provision)
 	group.POST("/:child_space_id/ack", provisioning.acknowledge)
+	group.PUT("/:child_space_id/public-subscription", h.publicSubscription)
 	group.PUT("/:child_space_id/members/:member_id", h.syncMember)
 	group.DELETE("/:child_space_id/members/:member_id", h.syncMember)
 }

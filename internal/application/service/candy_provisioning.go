@@ -69,7 +69,7 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 			SummaryModelID: models[types.ModelTypeKnowledgeQA],
 			// An empty override inherits the configured default language model.
 			QuestionGenerationConfig: &types.QuestionGenerationConfig{
-				Enabled: true, QuestionCount: 3, CustomInstructions: "面向学生复习学习内容",
+				Enabled: true, QuestionCount: 1, CustomInstructions: "面向学生复习学习内容,不要生成答案这样的问题，问题要覆盖学习的内容知识点",
 			},
 			AutoTagConfig: &types.AutoTagConfig{Enabled: true, MaxTags: 1, SchoolSubjectsOnly: true},
 			VLMConfig:     types.VLMConfig{Enabled: models[types.ModelTypeVLLM] != "", ModelID: models[types.ModelTypeVLLM]},

@@ -71,3 +71,41 @@ func TestIntegrationApplicationCredentialRotation(t *testing.T) {
 	call("PUT", child, result(newKey, "token"), "", http.StatusOK)
 	require.Equal(t, app, stub.integration)
 }
+
+func TestPublicSubscriptionIsolatedAndRevocable(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(t.TempDir()+"/test.db"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.User{}, &types.CandyProvisioning{}, &types.TenantAPIKey{}, &types.Organization{}, &types.OrganizationTenantMember{}, &types.KnowledgeBaseShare{}))
+	src := "951028aa-f02a-4691-995d-ed461b5b9590"
+	dst := "650ad0d1-2124-4557-8436-013ae8be8249"
+	t.Setenv("CANDY_PUBLIC_SPACE_ID", src)
+	tenant := uint64(12)
+	key := types.TenantAPIKey{TenantID: &tenant, KnowledgeBaseIDs: types.StringArray{"private"}}
+	require.NoError(t, db.Create(&key).Error)
+	require.NoError(t, db.Create(&[]types.CandyProvisioning{
+		{IntegrationID: "app", ChildSpaceID: src, TenantID: 11, KnowledgeBaseID: "public", Acknowledged: true},
+		{IntegrationID: "app", ChildSpaceID: dst, TenantID: tenant, KnowledgeBaseID: "private", CredentialID: key.ID, Acknowledged: true},
+	}).Error)
+	h := NewIntegrationAppsHandler(db, nil)
+	call := func(app, space string) int {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("PUT", "/", nil)
+		c.Params = gin.Params{{Key: "child_space_id", Value: space}}
+		c.Set("provisioning_application_id", app)
+		h.publicSubscription(c)
+		return c.Writer.Status()
+	}
+	require.Equal(t, 404, call("other", dst))
+	require.Equal(t, 404, call("app", src))
+	require.Equal(t, 200, call("app", dst))
+	require.Equal(t, 200, call("app", dst))
+	var shares []types.KnowledgeBaseShare
+	require.NoError(t, db.Find(&shares).Error)
+	require.Len(t, shares, 1)
+	require.Equal(t, types.OrgRoleViewer, shares[0].Permission)
+	require.NoError(t, db.First(&key, key.ID).Error)
+	require.Equal(t, types.StringArray{"private", "public"}, key.KnowledgeBaseIDs)
+	require.NoError(t, db.Delete(&shares[0]).Error)
+	require.Equal(t, 404, call("app", dst))
+}
