@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -64,17 +65,7 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 		kbCtx := context.WithValue(ctx, types.TenantIDContextKey, tenant.ID)
 		kbCtx = context.WithValue(kbCtx, types.TenantInfoContextKey, tenant)
 		svc := knowledgeBaseService{repo: repository.NewKnowledgeBaseRepository(tx), storageResolver: NewStorageBackendService(repository.NewStorageBackendRepository(tx), tx)}
-		kb := &types.KnowledgeBase{
-			Name: "Candy 资料", EmbeddingModelID: models[types.ModelTypeEmbedding],
-			SummaryModelID: models[types.ModelTypeKnowledgeQA],
-			// An empty override inherits the configured default language model.
-			QuestionGenerationConfig: &types.QuestionGenerationConfig{
-				Enabled: true, QuestionCount: 3, CustomInstructions: "面向学生复习学习内容",
-			},
-			AutoTagConfig: &types.AutoTagConfig{Enabled: len(subjects) == 0, MaxTags: 1, SchoolSubjectsOnly: true},
-			VLMConfig:     types.VLMConfig{Enabled: models[types.ModelTypeVLLM] != "", ModelID: models[types.ModelTypeVLLM]},
-			ASRConfig:     types.ASRConfig{Enabled: models[types.ModelTypeASR] != "", ModelID: models[types.ModelTypeASR]},
-		}
+		kb := candyLibrary("Candy 资料", models)
 		if row.KnowledgeBaseID == "" {
 			created, err := svc.CreateKnowledgeBase(kbCtx, kb)
 			if err != nil {
@@ -90,23 +81,8 @@ func (s *CandyProvisioningService) Provision(ctx context.Context, integrationID,
 				return err
 			}
 		}
-		tagNames := subjects
-		if len(tagNames) == 0 {
-			tagNames = types.CandySchoolSubjects()
-		}
-		for i, name := range tagNames {
-			var count int64
-			if err := tx.Model(&types.KnowledgeTag{}).Where("tenant_id = ? AND knowledge_base_id = ? AND name = ?", row.TenantID, row.KnowledgeBaseID, name).Count(&count).Error; err != nil {
-				return err
-			}
-			if count != 0 {
-				continue
-			}
-			tag := types.KnowledgeTag{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(row.KnowledgeBaseID+":"+name)).String(),
-				TenantID: row.TenantID, KnowledgeBaseID: row.KnowledgeBaseID, Name: name, SortOrder: i}
-			if err := tx.Create(&tag).Error; err != nil {
-				return err
-			}
+		if err := ensureCandyTags(tx, row.TenantID, row.KnowledgeBaseID, subjects); err != nil {
+			return err
 		}
 		agent := types.CustomAgent{
 			ID:       uuid.NewSHA1(uuid.NameSpaceOID, []byte("integration-agent:"+row.KnowledgeBaseID)).String(),
@@ -192,4 +168,105 @@ func (s *CandyProvisioningService) sharedModels(ctx context.Context) (map[types.
 		return nil, types.ErrIntegrationModelsRequired
 	}
 	return result, nil
+}
+
+func ensureCandyTags(tx *gorm.DB, tenantID uint64, libraryID string, subjects []string) error {
+	tagNames := subjects
+	if len(tagNames) == 0 {
+		tagNames = types.CandySchoolSubjects()
+	}
+	for i, name := range tagNames {
+		var count int64
+		if err := tx.Model(&types.KnowledgeTag{}).Where("tenant_id = ? AND knowledge_base_id = ? AND name = ?", tenantID, libraryID, name).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			continue
+		}
+		tag := types.KnowledgeTag{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(libraryID+":"+name)).String(),
+			TenantID: tenantID, KnowledgeBaseID: libraryID, Name: name, SortOrder: i}
+		if err := tx.Create(&tag).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func candyLibrary(name string, models map[types.ModelType]string) *types.KnowledgeBase {
+	return &types.KnowledgeBase{
+		Name: name, EmbeddingModelID: models[types.ModelTypeEmbedding],
+		SummaryModelID: models[types.ModelTypeKnowledgeQA],
+		// An empty override inherits the configured default language model.
+		QuestionGenerationConfig: &types.QuestionGenerationConfig{
+			Enabled: true, QuestionCount: 1, CustomInstructions: "面向学生复习学习内容,不要生成答案这样的问题，问题要覆盖学习的内容知识点",
+		},
+		AutoTagConfig: &types.AutoTagConfig{Enabled: true, MaxTags: 1, SchoolSubjectsOnly: true},
+		VLMConfig:     types.VLMConfig{Enabled: models[types.ModelTypeVLLM] != "", ModelID: models[types.ModelTypeVLLM]},
+		ASRConfig:     types.ASRConfig{Enabled: models[types.ModelTypeASR] != "", ModelID: models[types.ModelTypeASR]},
+	}
+
+}
+
+func (s *CandyProvisioningService) CreatePublisherResource(ctx context.Context, app string, tenantID uint64, name string) (string, error) {
+	models, err := s.sharedModels(ctx)
+	if err != nil {
+		return "", err
+	}
+	var id string
+	quota := ResolveDefaultTenantStorageQuota(ctx, s.settings)
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		repo := repository.NewTenantRepository(tx)
+		storage := repository.NewStorageBackendRepository(tx)
+		if tenantID == 0 {
+			var admins []string
+			if err := tx.Model(&types.User{}).Where("is_system_admin = ? AND is_active = ?", true, true).Pluck("id", &admins).Error; err != nil {
+				return err
+			}
+			if len(admins) == 0 {
+				return errors.New("publisher requires an active system administrator")
+			}
+			tenant, err := NewTenantService(repo, storage, nil).CreateTenant(ctx, &types.Tenant{Name: name, StorageQuota: quota, DefaultSettings: &types.DefaultSettings{ChatModelID: models[types.ModelTypeKnowledgeQA], RerankModelID: models[types.ModelTypeRerank]}})
+			if err != nil {
+				return err
+			}
+			members := make([]types.TenantMember, 0, len(admins))
+			joined := time.Now()
+			for _, admin := range admins {
+				members = append(members, types.TenantMember{UserID: admin, TenantID: tenant.ID, Role: types.TenantRoleAdmin, Status: types.TenantMemberStatusActive, JoinedAt: joined})
+			}
+			if err := tx.Create(&members).Error; err != nil {
+				return err
+			}
+			id = strconv.FormatUint(tenant.ID, 10)
+			return tx.Exec("INSERT INTO candy_publishers (integration_id,tenant_id,name) VALUES (?,?,?)", app, tenant.ID, name).Error
+		}
+		var locked types.Tenant
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND status = ?", tenantID, "active").Take(&locked).Error; err != nil {
+			return err
+		}
+		var count int64
+		if err := tx.Model(&types.KnowledgeBase{}).Where("tenant_id = ? AND name = ?", tenantID, name).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return gorm.ErrDuplicatedKey
+		}
+		tenant, err := repo.GetTenantByID(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		kbCtx := context.WithValue(ctx, types.TenantIDContextKey, tenant.ID)
+		kbCtx = context.WithValue(kbCtx, types.TenantInfoContextKey, tenant)
+		svc := knowledgeBaseService{repo: repository.NewKnowledgeBaseRepository(tx), storageResolver: NewStorageBackendService(storage, tx)}
+		kb, err := svc.CreateKnowledgeBase(kbCtx, candyLibrary(name, models))
+		if err != nil {
+			return err
+		}
+		if err := ensureCandyTags(tx, tenantID, kb.ID, nil); err != nil {
+			return err
+		}
+		id = kb.ID
+		return tx.Exec("INSERT INTO candy_subscription_libraries (library_id,tenant_id,integration_id) VALUES (?,?,?)", id, tenantID, app).Error
+	})
+	return id, err
 }

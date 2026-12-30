@@ -226,3 +226,18 @@ func TestResolveKBReadTenantPreservesServiceBoundary(t *testing.T) {
 	require.NoError(t, err, "a service execution context already scoped to the KB remains usable")
 	require.Equal(t, uint64(2), tenant)
 }
+
+func TestSubscriptionQARequiresKeyAndViewerShare(t *testing.T) {
+	shares := &fakeKBShareService{allowedKBs: map[string]bool{"shared": true}}
+	service, db := newKnowledgeSharedAccessService(t, shares)
+	seedKnowledge(t, db, &types.Knowledge{ID: "doc", KnowledgeBaseID: "shared", TenantID: 2, Type: "file", Title: "test", FileName: "test.txt", FileType: "txt", ParseStatus: types.ParseStatusCompleted, EnableStatus: "enabled", CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	svc := &sessionService{knowledgeService: service}
+	check := func(kb string) error {
+		ctx := types.WithTenantAPIKeyScope(newSharedAccessContext(), types.TenantAPIKeyScope{KnowledgeBaseIDs: types.StringArray{kb}})
+		return svc.authorizeQARequestTargets(ctx, nil, &types.QARequest{KnowledgeIDs: []string{"doc"}})
+	}
+	require.NoError(t, check("shared"))
+	require.Error(t, check("other"))
+	delete(shares.allowedKBs, "shared")
+	require.Error(t, check("shared"))
+}

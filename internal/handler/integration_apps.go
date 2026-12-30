@@ -42,9 +42,21 @@ func (h *IntegrationAppsHandler) RegisterProvisioning(routes *gin.RouterGroup) {
 		return
 	}
 	group := routes.Group("/integrations/spaces", h.authenticate)
+	publishers := routes.Group("/integrations/publishers", h.authenticate, h.publisherAccess)
+	publishers.GET("", h.publisherCatalog)
+	publishers.GET("/children/:child_space_id", h.publisherShares)
+	publishers.POST("", h.createPublisherResource)
+	publishers.POST("/:publisher/libraries", h.createPublisherResource)
+	publishers.PUT("/:publisher/libraries/:library/register", h.registerPublisherLibrary)
+	publishers.GET("/subscribable", h.subscribableLibraries)
+	group.PUT("/:child_space_id/publisher-subscriptions/:library", h.publisherAccess, h.subscribeLibrary)
 	provisioning := &CandyProvisioningHandler{provisioner: h.provisioner}
 	group.PUT("/:child_space_id", provisioning.provision)
 	group.POST("/:child_space_id/ack", provisioning.acknowledge)
+	group.PUT("/:child_space_id/public-subscription", h.publicSubscription)
+	group.GET("/:child_space_id/public-libraries", h.listPublicLibraries)
+	group.PUT("/:child_space_id/members/:member_id", h.syncMember)
+	group.DELETE("/:child_space_id/members/:member_id", h.syncMember)
 }
 
 func integrationTokenHash(token string) string {

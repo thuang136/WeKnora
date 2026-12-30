@@ -91,13 +91,13 @@ func (s *sessionService) authorizeQARequestTargets(ctx context.Context, kbIDs []
 		return types.AuthorizeTenantAPIKeyKnowledgeTargets(ctx, kbIDs, req.KnowledgeIDs)
 	}
 	tenantID := types.MustTenantIDFromContext(ctx)
-	docs, err := s.knowledgeService.GetKnowledgeBatch(ctx, tenantID, req.KnowledgeIDs)
+	docs, err := s.knowledgeService.GetKnowledgeBatchWithSharedAccess(ctx, tenantID, req.KnowledgeIDs)
 	if err != nil {
 		return err
 	}
 	allowed := make(map[string]bool, len(docs))
 	for _, doc := range docs {
-		if doc != nil && doc.TenantID == tenantID && scope.AllowsKnowledgeBase(doc.KnowledgeBaseID) {
+		if doc != nil && scope.AllowsKnowledgeBase(doc.KnowledgeBaseID) {
 			allowed[doc.ID] = true
 		}
 	}
