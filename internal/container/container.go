@@ -699,7 +699,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewTenantHandler))
 	must(container.Provide(service.NewCandyProvisioningService))
 	must(container.Provide(func(db *gorm.DB, provisioner *service.CandyProvisioningService) *handler.IntegrationAppsHandler {
-		return handler.NewIntegrationAppsHandler(db, provisioner)
+		h := handler.NewIntegrationAppsHandler(db, provisioner)
+		return h
 	}))
 	must(container.Provide(func(provisioner *service.CandyProvisioningService) *handler.CandyProvisioningHandler {
 		return handler.NewCandyProvisioningHandler(provisioner, os.Getenv("CANDY_INTEGRATION_ID"), os.Getenv("CANDY_PROVISIONING_TOKEN"))

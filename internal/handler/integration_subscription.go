@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -15,12 +17,19 @@ import (
 
 // The publisher is operator-selected. Never accept an arbitrary source from a client.
 func (h *IntegrationAppsHandler) publicSubscription(c *gin.Context) {
+	h.subscribeFrom(c, false)
+}
+func (h *IntegrationAppsHandler) subscribeFrom(c *gin.Context, managed bool) {
 	target, ok := candyChildSpaceID(c)
 	if !ok {
 		return
 	}
 	source := os.Getenv("CANDY_PUBLIC_SPACE_ID")
 	app := c.GetString("provisioning_application_id")
+	if _, err := uuid.Parse(source); err != nil {
+		c.Status(404)
+		return
+	}
 	if source == "" || source == target || app == "" {
 		c.Status(404)
 		return
@@ -40,15 +49,49 @@ func (h *IntegrationAppsHandler) publicSubscription(c *gin.Context) {
 		if src.TenantID == dst.TenantID {
 			return gorm.ErrRecordNotFound
 		}
-		kb = src.KnowledgeBaseID
+		if managed {
+			kb = c.Param("library")
+			var library types.KnowledgeBase
+			if err := subscriptionCatalog(tx, c).Where("knowledge_bases.id = ?", kb).Take(&library).Error; err != nil {
+				return err
+			}
+			if library.TenantID == dst.TenantID {
+				return gorm.ErrRecordNotFound
+			}
+			if library.TenantID != src.TenantID {
+				source = "publisher-" + strconv.FormatUint(library.TenantID, 10)
+				src.TenantID = library.TenantID
+				src.KnowledgeBaseID = ""
+			}
+		} else {
+			kb = src.KnowledgeBaseID
+			if selected := c.Query("library"); selected != "" {
+				var library types.KnowledgeBase
+				q, err := publicLibraryQuery(tx, src)
+				if err != nil {
+					return err
+				}
+				if err := q.Where("id = ?", selected).Take(&library).Error; err != nil {
+					return err
+				}
+				kb = library.ID
+			}
+		}
 		var key types.TenantAPIKey
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND tenant_id = ? AND revoked_at IS NULL", dst.CredentialID, dst.TenantID).Take(&key).Error; err != nil {
 			return err
 		}
-		orgID := uuid.NewSHA1(uuid.NameSpaceURL, []byte("candy/subscription/"+app+"/"+source+"/"+target)).String()
+		orgKey := "candy/subscription/" + app + "/" + source + "/" + target
+		if kb != src.KnowledgeBaseID {
+			orgKey += "/" + kb
+		}
+		orgID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(orgKey)).String()
 		var org types.Organization
 		err := tx.Unscoped().Select("id", "owner_tenant_id", "deleted_at").Where("id = ?", orgID).Take(&org).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if c.Query("existing") == "1" {
+				return err
+			}
 			owner := uuid.NewSHA1(uuid.NameSpaceURL, []byte("candy/publisher/"+app+"/"+source)).String()
 			name := "publisher-" + owner
 			user := types.User{ID: owner, TenantID: src.TenantID, Username: name, Email: name + "@candy.invalid", PasswordHash: "!", IsActive: true}
@@ -71,7 +114,9 @@ func (h *IntegrationAppsHandler) publicSubscription(c *gin.Context) {
 			if err := tx.Create(&share).Error; err != nil {
 				return err
 			}
-			key.KnowledgeBaseIDs = append(key.KnowledgeBaseIDs, kb)
+			if !slices.Contains(key.KnowledgeBaseIDs, kb) {
+				key.KnowledgeBaseIDs = append(key.KnowledgeBaseIDs, kb)
+			}
 			return tx.Model(&key).Update("knowledge_base_ids", key.KnowledgeBaseIDs).Error
 		}
 		if err != nil {
@@ -93,4 +138,45 @@ func (h *IntegrationAppsHandler) publicSubscription(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"knowledge_base_ids": []string{kb}})
+}
+
+func publicLibraryQuery(tx *gorm.DB, src types.CandyProvisioning) (*gorm.DB, error) {
+	var key types.TenantAPIKey
+	if err := tx.Where("id = ? AND tenant_id = ? AND revoked_at IS NULL", src.CredentialID, src.TenantID).Take(&key).Error; err != nil {
+		return nil, err
+	}
+	return tx.Model(&types.KnowledgeBase{}).Where("tenant_id = ? AND id IN ? AND (is_temporary = ? OR is_temporary IS NULL)", src.TenantID, []string(key.KnowledgeBaseIDs), false), nil
+}
+
+func (h *IntegrationAppsHandler) listPublicLibraries(c *gin.Context) {
+	source, ok := candyChildSpaceID(c)
+	if !ok {
+		return
+	}
+	app := c.GetString("provisioning_application_id")
+	if source != os.Getenv("CANDY_PUBLIC_SPACE_ID") || app == "" {
+		c.Status(404)
+		return
+	}
+	db := h.db.WithContext(c.Request.Context())
+	var src types.CandyProvisioning
+	if err := db.Where("integration_id = ? AND child_space_id = ? AND acknowledged = ? AND tenant_id > 0", app, source, true).Take(&src).Error; err != nil {
+		c.Status(404)
+		return
+	}
+	q, err := publicLibraryQuery(db, src)
+	if err != nil {
+		c.Status(503)
+		return
+	}
+	type libraryItem struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	items := make([]libraryItem, 0)
+	if err := q.Select("id", "name").Order("created_at ASC, id ASC").Find(&items).Error; err != nil {
+		c.Status(503)
+		return
+	}
+	c.JSON(200, gin.H{"items": items})
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"os"
 	"strconv"
 	"sync"
 	"testing"
@@ -109,4 +110,76 @@ func TestCandyProvisioningAckReplay(t *testing.T) {
 	require.NoError(t, db.Model(&types.KnowledgeTag{}).Where("knowledge_base_id = ?", selectedKB.ID).
 		Order("sort_order").Pluck("name", &selectedTags).Error)
 	require.Equal(t, []string{"数学", "英语"}, selectedTags)
+}
+
+func TestCandyPublisherCreation(t *testing.T) {
+	t.Setenv("SYSTEM_AES_KEY", "synthetic-test-key-32-bytes-long")
+	t.Setenv("STORAGE_TYPE", "local")
+	db, err := gorm.Open(sqlite.Open(t.TempDir()+"/provisioning.db"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.CandyProvisioning{}, &types.Tenant{},
+		&types.StorageBackend{}, &types.KnowledgeBase{}, &types.TenantAPIKey{}, &types.Model{}, &types.CustomAgent{}, &types.KnowledgeTag{}))
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	svc := NewCandyProvisioningService(db, nil)
+	ctx := context.Background()
+	const integration = "test"
+	const child = "951028aa-f02a-4691-995d-ed461b5b9590"
+	_, err = svc.Provision(ctx, integration, child)
+	require.ErrorIs(t, err, types.ErrIntegrationModelsRequired)
+	for _, modelType := range []types.ModelType{types.ModelTypeEmbedding, types.ModelTypeKnowledgeQA, types.ModelTypeRerank} {
+		require.NoError(t, db.Create(&types.Model{
+			ID: string(modelType), Type: modelType, Name: string(modelType), TenantID: types.DefaultBuiltinModelTenantID,
+			IsBuiltin: true, IsDefault: true, Status: types.ModelStatusActive,
+		}).Error)
+	}
+
+	migration, err := os.ReadFile("../../../migrations/sqlite/000059_candy_publishers.up.sql")
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(string(migration)).Error)
+	require.NoError(t, db.AutoMigrate(&types.User{}, &types.TenantMember{}))
+	_, err = svc.CreatePublisherResource(ctx, integration, 0, "学霸空间")
+	require.ErrorContains(t, err, "active system administrator")
+	require.NoError(t, db.Create(&[]types.User{
+		{ID: "admin", Username: "admin", Email: "admin@example.invalid", IsActive: true, IsSystemAdmin: true},
+		{ID: "member", Username: "member", Email: "member@example.invalid", IsActive: true},
+	}).Error)
+	id, err := svc.CreatePublisherResource(ctx, integration, 0, "学霸空间")
+	require.NoError(t, err)
+	tenant, err := strconv.ParseUint(id, 10, 64)
+	require.NoError(t, err)
+	lib, err := svc.CreatePublisherResource(ctx, integration, tenant, "数学")
+	require.NoError(t, err)
+	var members []types.TenantMember
+	require.NoError(t, db.Where("tenant_id = ?", tenant).Find(&members).Error)
+	require.Len(t, members, 1)
+	require.Equal(t, "admin", members[0].UserID)
+	require.Equal(t, types.TenantRoleAdmin, members[0].Role)
+	require.Equal(t, types.TenantMemberStatusActive, members[0].Status)
+	var kb types.KnowledgeBase
+	require.NoError(t, db.Where("tenant_id = ? AND id = ?", tenant, lib).Take(&kb).Error)
+	require.Equal(t, "数学", kb.Name)
+	require.Equal(t, "Embedding", kb.EmbeddingModelID)
+	require.Equal(t, string(types.ModelTypeKnowledgeQA), kb.SummaryModelID)
+	require.True(t, kb.AutoTagConfig.Enabled)
+	require.Equal(t, 1, kb.AutoTagConfig.MaxTags)
+	require.Empty(t, kb.AutoTagConfig.ModelID)
+	require.Empty(t, kb.QuestionGenerationConfig.ModelID)
+	var tags []string
+	require.NoError(t, db.Model(&types.KnowledgeTag{}).Where("tenant_id = ? AND knowledge_base_id = ?", tenant, lib).Order("sort_order").Pluck("name", &tags).Error)
+	require.Equal(t, []string{"语文", "数学", "英语"}, tags)
+	require.True(t, kb.AutoTagConfig.SchoolSubjectsOnly)
+	require.True(t, kb.QuestionGenerationConfig.Enabled)
+	_, err = svc.CreatePublisherResource(ctx, integration, tenant, "数学")
+	require.ErrorIs(t, err, gorm.ErrDuplicatedKey)
+	require.NoError(t, db.Exec("CREATE TRIGGER reject_tag BEFORE INSERT ON knowledge_tags BEGIN SELECT RAISE(ABORT, 'tag failed'); END").Error)
+	_, err = svc.CreatePublisherResource(ctx, integration, tenant, "失败测试")
+	require.ErrorContains(t, err, "tag failed")
+	var count int64
+	require.NoError(t, db.Model(&types.KnowledgeBase{}).Where("tenant_id = ?", tenant).Count(&count).Error)
+	require.EqualValues(t, 1, count)
+	require.NoError(t, db.Table("candy_subscription_libraries").Count(&count).Error)
+	require.EqualValues(t, 1, count)
 }
